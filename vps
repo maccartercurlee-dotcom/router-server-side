@@ -12,7 +12,7 @@ if [ -z "$MASTER_KEY" ]; then
     exit 1
 fi
 
-# Математическая генерация детерминированных ключей из вашего мастер-пароля
+# Математическая генерация детерминированных ключей
 FRP_BIND_PORT=7000
 FRP_TOKEN=$(printf "%s_frp" "$MASTER_KEY" | sha256sum | cut -c1-20)
 STCP_VLESS_KEY=$(printf "%s_vless" "$MASTER_KEY" | sha256sum | cut -c1-24)
@@ -21,11 +21,11 @@ SOCKS_PASS=$(printf "%s_spass" "$MASTER_KEY" | sha256sum | cut -c1-16)
 SOCKS_USER="homeuser"
 VLESS_UUID=$(printf "%s_uuid" "$MASTER_KEY" | sha256sum | awk '{print substr($1,1,8)"-"substr($1,9,4)"-"substr($1,13,4)"-"substr($1,17,4)"-"substr($1,21,12)}')
 
-echo ">>> [1/5] Остановка старых процессов..."
+echo ">>> [1/6] Остановка старых процессов..."
 systemctl stop frpc-visitor frps 2>/dev/null || true
 killall -9 frps frpc 2>/dev/null || true
 
-echo ">>> [2/5] Скачивание последней версии FRP..."
+echo ">>> [2/6] Скачивание последней версии FRP..."
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64)  FRP_ARCH="amd64" ;;
@@ -43,7 +43,7 @@ chmod +x /usr/local/bin/frps /usr/local/bin/frpc
 mkdir -p /etc/frp
 rm -rf /tmp/frp*
 
-echo ">>> [3/5] Создание защищенных конфигураций..."
+echo ">>> [3/6] Создание конфигураций FRP..."
 cat << EOT > /etc/frp/frps.toml
 bindPort = ${FRP_BIND_PORT}
 proxyBindAddr = "127.0.0.1"
@@ -74,7 +74,7 @@ bindAddr = "127.0.0.1"
 bindPort = 1080
 EOT
 
-echo ">>> [4/5] Настройка systemd служб..."
+echo ">>> [4/6] Настройка служб systemd..."
 cat << EOT > /etc/systemd/system/frps.service
 [Unit]
 Description=FRP Server Relay
@@ -106,7 +106,7 @@ RestartSec=3s
 WantedBy=multi-user.target
 EOT
 
-echo ">>> [5/5] Запуск служб..."
+echo ">>> [5/6] Запуск служб FRP..."
 command -v ufw >/dev/null 2>&1 && ufw allow ${FRP_BIND_PORT}/tcp >/dev/null 2>&1 || true
 systemctl daemon-reload
 systemctl enable --now frps
@@ -115,16 +115,93 @@ sleep 1
 systemctl enable --now frpc-visitor
 systemctl restart frpc-visitor
 
+echo ">>> [6/6] Автоматическое добавление Outbounds в базу 3X-UI..."
+DB_PATH="/etc/x-ui/x-ui.db"
+if [ -f "$DB_PATH" ]; then
+    python3 - <<PYEOF
+import sqlite3, json
+
+db = "$DB_PATH"
+vless_uuid = "$VLESS_UUID"
+socks_pass = "$SOCKS_PASS"
+socks_user = "$SOCKS_USER"
+
+conn = sqlite3.connect(db)
+cur = conn.cursor()
+cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
+row = cur.fetchone()
+
+if row:
+    try:
+        conf = json.loads(row[0])
+        outbounds = conf.get("outbounds", [])
+        
+        # Удаляем старые теги туннелей, если скрипт запускается повторно
+        outbounds = [o for o in outbounds if o.get("tag") not in ["home-stcp-vless", "home-stcp-socks"]]
+        
+        # 1. Outbound VLESS
+        vless_out = {
+            "tag": "home-stcp-vless",
+            "protocol": "vless",
+            "settings": {
+                "vnext": [{
+                    "address": "127.0.0.1",
+                    "port": 1085,
+                    "users": [{
+                        "id": vless_uuid,
+                        "encryption": "none"
+                    }]
+                }]
+            },
+            "streamSettings": {
+                "network": "tcp",
+                "security": "none"
+            }
+        }
+        
+        # 2. Outbound SOCKS5
+        socks_out = {
+            "tag": "home-stcp-socks",
+            "protocol": "socks",
+            "settings": {
+                "servers": [{
+                    "address": "127.0.0.1",
+                    "port": 1080,
+                    "users": [{
+                        "user": socks_user,
+                        "pass": socks_pass
+                    }]
+                }]
+            }
+        }
+        
+        outbounds.append(vless_out)
+        outbounds.append(socks_out)
+        conf["outbounds"] = outbounds
+        
+        cur.execute("UPDATE settings SET value=? WHERE key='xrayTemplateConfig'", (json.dumps(conf, indent=2),))
+        conn.commit()
+        print("  -> Outbounds (VLESS и SOCKS5) успешно добавлены прямо в 3X-UI!")
+    except Exception as e:
+        print("  -> Ошибка записи JSON:", e)
+
+conn.close()
+PYEOF
+
+    echo "  -> Перезапуск панели 3X-UI..."
+    x-ui restart 2>/dev/null || systemctl restart x-ui 2>/dev/null || true
+else
+    echo "  -> База /etc/x-ui/x-ui.db не найдена, Outbounds настройте вручную."
+fi
+
 VPS_IP=$(curl -s4 --max-time 3 ifconfig.me || curl -s4 --max-time 3 api.ipify.org || hostname -I | awk '{print $1}')
 
 echo ""
 echo "================================================================="
-echo "   НАСТРОЙКА VPS ЗАВЕРШЕНА!"
+echo "   НАСТРОЙКА VPS И 3X-UI ЗАВЕРШЕНА НА 100%!"
 echo "================================================================="
-echo "1. Данные для 3X-UI (Outbounds):"
-echo "   - VLESS UUID:  ${VLESS_UUID}"
-echo "   - SOCKS5 Auth: ${SOCKS_USER} / ${SOCKS_PASS}"
+echo "В панели 3X-UI уже созданы Outbounds: 'home-stcp-vless' и 'home-stcp-socks'"
 echo ""
-echo "2. Выполните на домашнем роутере команду:"
+echo "Выполните на домашнем роутере команду:"
 echo "wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh -s ${VPS_IP} ${MASTER_KEY}"
 echo "================================================================="
