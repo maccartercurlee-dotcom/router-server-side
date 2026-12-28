@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 set -e
 
-# === ПОСТОЯННЫЕ КЛЮЧИ ТУННЕЛЕЙ ===
+echo "================================================================="
+echo "   НАСТРОЙКА FRP + STCP СЕРВЕРА (VPS)"
+echo "================================================================="
+printf "Придумайте секретный мастер-пароль (любое слово): "
+read -r MASTER_KEY </dev/tty
+
+if [ -z "$MASTER_KEY" ]; then
+    echo "ОШИБКА: Пароль не может быть пустым!"
+    exit 1
+fi
+
+# Математическая генерация детерминированных ключей из вашего мастер-пароля
 FRP_BIND_PORT=7000
-FRP_TOKEN="QyjwCSHSax8lgss1Otgd"
-STCP_VLESS_KEY="JPXex8MMvA2dSbeigQoqcIWt"
-STCP_SOCKS_KEY="3wlORO7rWC8xI6CTvJpVbfrw"
-VLESS_UUID="b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d"
+FRP_TOKEN=$(printf "%s_frp" "$MASTER_KEY" | sha256sum | cut -c1-20)
+STCP_VLESS_KEY=$(printf "%s_vless" "$MASTER_KEY" | sha256sum | cut -c1-24)
+STCP_SOCKS_KEY=$(printf "%s_socks" "$MASTER_KEY" | sha256sum | cut -c1-24)
+SOCKS_PASS=$(printf "%s_spass" "$MASTER_KEY" | sha256sum | cut -c1-16)
 SOCKS_USER="homeuser"
-SOCKS_PASS="HomeRouterPass2025"
+VLESS_UUID=$(printf "%s_uuid" "$MASTER_KEY" | sha256sum | awk '{print substr($1,1,8)"-"substr($1,9,4)"-"substr($1,13,4)"-"substr($1,17,4)"-"substr($1,21,12)}')
 
 echo ">>> [1/5] Остановка старых процессов..."
 systemctl stop frpc-visitor frps 2>/dev/null || true
 killall -9 frps frpc 2>/dev/null || true
 
-echo ">>> [2/5] Определение архитектуры и скачивание последней версии FRP..."
+echo ">>> [2/5] Скачивание последней версии FRP..."
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64)  FRP_ARCH="amd64" ;;
@@ -32,7 +43,7 @@ chmod +x /usr/local/bin/frps /usr/local/bin/frpc
 mkdir -p /etc/frp
 rm -rf /tmp/frp*
 
-echo ">>> [3/5] Создание конфигураций FRP..."
+echo ">>> [3/5] Создание защищенных конфигураций..."
 cat << EOT > /etc/frp/frps.toml
 bindPort = ${FRP_BIND_PORT}
 proxyBindAddr = "127.0.0.1"
@@ -63,7 +74,7 @@ bindAddr = "127.0.0.1"
 bindPort = 1080
 EOT
 
-echo ">>> [4/5] Настройка служб автозапуска..."
+echo ">>> [4/5] Настройка systemd служб..."
 cat << EOT > /etc/systemd/system/frps.service
 [Unit]
 Description=FRP Server Relay
@@ -104,15 +115,16 @@ sleep 1
 systemctl enable --now frpc-visitor
 systemctl restart frpc-visitor
 
-# Автоопределение внешнего IP этого VPS
 VPS_IP=$(curl -s4 --max-time 3 ifconfig.me || curl -s4 --max-time 3 api.ipify.org || hostname -I | awk '{print $1}')
 
 echo ""
 echo "================================================================="
-echo " НАСТРОЙКА VPS ЗАВЕРШЕНА УСПЕШНО!"
+echo "   НАСТРОЙКА VPS ЗАВЕРШЕНА!"
 echo "================================================================="
-echo "Внешний IP этого сервера: ${VPS_IP}"
+echo "1. Данные для 3X-UI (Outbounds):"
+echo "   - VLESS UUID:  ${VLESS_UUID}"
+echo "   - SOCKS5 Auth: ${SOCKS_USER} / ${SOCKS_PASS}"
 echo ""
-echo "Теперь выполните на домашнем роутере команду:"
-echo "wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh -s ${VPS_IP}"
+echo "2. Выполните на домашнем роутере команду:"
+echo "wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh -s ${VPS_IP} ${MASTER_KEY}"
 echo "================================================================="
