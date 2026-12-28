@@ -1,49 +1,50 @@
 # 🌐 Домашний прокси через связку FRP (STCP) + PassWall2 + 3X-UI
 
-Универсальное решение для выхода в интернет через домашний роутер (домашний IP-адрес) из любой точки мира. Не требует наличия «белого» публичного IP-адреса дома (работает за любым NAT/CGNAT).
+Универсальное решение для выхода в интернет через домашний роутер (с домашним IP-адресом) из любой точки мира.
+* **Работает без «белого» IP:** обходит любой NAT и блокировки провайдера благодаря обратным STCP-туннелям.
+* **Безопасность (Zero Secrets):** в репозитории нет паролей. Все ключи, токены и UUID генерируются криптографически на лету из одного вашего мастер-пароля.
 
 ---
 
-## 🚀 Быстрый запуск в 2 команды
+## 🚀 Быстрый запуск
 
-### 1. На ЛЮБОМ VPS сервере
-Подключитесь по SSH и выполните (скрипт сам определит IP и настроит FRP):
+### Шаг 1. На сервере (VPS)
+
+Подключитесь к VPS по SSH (от root) и выполните:
+
 ```bash
 curl -sSL https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/vps | bash
 ```
 
-### 2. На роутере (OpenWrt)
-Подключитесь по SSH к роутеру и выполните:
-```sh
-wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh
-```
-*(Скрипт интерактивно запросит IP вашего VPS, либо можно передать его сразу: `... | sh -s ВАШ_IP_VPS`)*
+1. Скрипт попросит: `Придумайте секретный мастер-пароль (любое слово): ` — введите любое кодовое слово (например: `MySecretHome2025`).
+2. В конце скрипт выведет:
+   * **UUID и пароли для 3X-UI**.
+   * **Готовую команду для роутера** (с уже подставленным IP вашего сервера и этим словом).
 
 ---
 
-## 🔑 Постоянные ключи конфигурации (зашиты в скрипты)
+### Шаг 2. На домашнем роутере (OpenWrt)
 
-| Параметр | Значение | Описание |
-| :--- | :--- | :--- |
-| **FRP Port** | `7000` | Порт связи между роутером и VPS |
-| **FRP Token** | `QyjwCSHSax8lgss1Otgd` | Токен авторизации клиента на сервере |
-| **STCP VLESS Key** | `JPXex8MMvA2dSbeigQoqcIWt` | Секретный ключ шифрования VLESS-туннеля |
-| **STCP SOCKS Key** | `3wlORO7rWC8xI6CTvJpVbfrw` | Секретный ключ шифрования SOCKS-туннеля |
-| **VLESS UUID** | `b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d` | Единый UUID для PassWall2 и 3X-UI |
-| **SOCKS5 Auth** | `homeuser` / `HomeRouterPass2025` | Логин и пароль SOCKS5 |
+Подключитесь к роутеру по SSH (например, через PowerShell/CMD: `ssh root@192.168.1.1`):
+Просто **скопируйте и выполните команду**, которую вам выдал скрипт на VPS на Шаге 1:
+
+```sh
+wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh -s IP_СЕРВЕРА ВАШ_МАСТЕР_ПАРОЛЬ
+```
+
+*Скрипт сам рассчитает идентичные ключи, пропишет их в `/etc/config/frpc` и запустит серверную часть PassWall2.*
 
 ---
 
 ## ⚙️ Настройка панели 3X-UI на VPS
 
-Чтобы трафик от вашего телефона/ноутбука шел через домашний роутер, в 3X-UI настраиваются 3 вещи: **Outbounds (куда слать)**, **Inbounds (откуда принимать)** и **Routing (правило связки)**.
+В веб-панели 3X-UI настраивается связка: **Inbound (вход)** ➔ **Routing (правило)** ➔ **Outbound (выход через дом)**.
 
----
+### 1. Outbounds (Исходящие туннели к дому)
+Перейдите в **Xray Settings** → **Outbounds** → **Add Outbound**:
 
-### Шаг 1. Outbounds (Исходящие туннели к роутеру)
-В панели 3X-UI перейдите в **Xray Settings** → **Outbounds** → **Add Outbound**:
-
-#### Блок 1: Основной VLESS-туннель к дому
+#### Блок VLESS (Основной):
+> *Вместо `ВСТАВЬТЕ_UUID_ИЗ_СКРИПТА` укажите UUID, который вывел скрипт на VPS.*
 ```json
 {
   "tag": "home-stcp-vless",
@@ -55,7 +56,7 @@ wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server
         "port": 1085,
         "users": [
           {
-            "id": "b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d",
+            "id": "ВСТАВЬТЕ_UUID_ИЗ_СКРИПТА",
             "encryption": "none"
           }
         ]
@@ -69,7 +70,8 @@ wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server
 }
 ```
 
-#### Блок 2: Резервный SOCKS5-туннель к дому
+#### Блок SOCKS5 (Резервный):
+> *Вместо `ВСТАВЬТЕ_ПАРОЛЬ_ИЗ_СКРИПТА` укажите пароль из вывода скрипта VPS.*
 ```json
 {
   "tag": "home-stcp-socks",
@@ -82,7 +84,7 @@ wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server
         "users": [
           {
             "user": "homeuser",
-            "pass": "HomeRouterPass2025"
+            "pass": "ВСТАВЬТЕ_ПАРОЛЬ_ИЗ_СКРИПТА"
           }
         ]
       }
@@ -93,12 +95,10 @@ wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server
 
 ---
 
-### Шаг 2. Inbounds (Входящие подключения для ваших устройств)
-Перейдите в меню **Inbounds** → нажмите **Add Inbound**. Выберите любой удобный для вас протокол (или оба):
+### 2. Inbounds (Вход для ваших устройств)
+Перейдите в **Inbounds** → **Add Inbound**:
 
-#### Вариант А: Shadowsocks Inbound (самый простой, порт 8388)
-*Подходит для быстрого подключения через Outline, Shadowrocket, V2rayN, Sing-box.*
-
+#### Вариант Shadowsocks (порт 8388):
 ```json
 {
   "tag": "inbound-home-ss",
@@ -106,81 +106,51 @@ wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server
   "protocol": "shadowsocks",
   "settings": {
     "method": "chacha20-ietf-poly1305",
-    "password": "HomeRouterPass2025",
+    "password": "ПридумайтеПарольДляПодключения",
     "network": "tcp,udp"
   }
 }
 ```
 
-#### Вариант Б: VLESS-TCP Inbound (порт 2085)
-*Легковесный прямой VLESS-вход.*
-
-```json
-{
-  "tag": "inbound-home-vless",
-  "port": 2085,
-  "protocol": "vless",
-  "settings": {
-    "clients": [
-      {
-        "id": "b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d",
-        "email": "home-exit"
-      }
-    ],
-    "decryption": "none"
-  },
-  "streamSettings": {
-    "network": "tcp"
-  }
-}
-```
-
 ---
 
-### Шаг 3. Routing (Маршрутизация на домашний роутер)
-
-Перейдите в **Xray Settings** → **Routing Rules** → нажмите **Add Rule**:
-
-* **Rule Tag / Remark:** `Route-to-Home`
-* **Inbound Tag:** `inbound-home-ss, inbound-home-vless` *(или email: `home-exit`)*
+### 3. Routing (Маршрутизация на домашний выход)
+В **Xray Settings** → **Routing Rules** → **Add Rule**:
+* **Rule Tag:** `Route-to-Home`
+* **Inbound Tag:** `inbound-home-ss`
 * **Outbound Tag:** `home-stcp-vless`
 
-*(В формате JSON это выглядит так:)*
+*(В формате JSON:)*
 ```json
 {
   "type": "field",
   "inboundTag": [
-    "inbound-home-ss",
-    "inbound-home-vless"
+    "inbound-home-ss"
   ],
   "outboundTag": "home-stcp-vless"
 }
 ```
-
-> **Важно:** После сохранения настроек нажмите кнопку **Restart Xray Service** в панели 3X-UI.
+*После добавления нажмите **Restart Xray Service**.*
 
 ---
 
-## 🔍 Проверка работы
+## 🔍 Диагностика
 
-### 1. Проверка регистрации туннелей на VPS
-Выполните на VPS:
+### 1. Проверка регистрации роутера на VPS:
 ```bash
 sudo journalctl -u frps -n 20 --no-pager | grep -E "login|register proxy"
 ```
-*В выводе должны быть строки:* `register proxy [vless-stcp-tunnel] success`
+*(Успешно: `register proxy [vless-stcp-tunnel] success`)*
 
-### 2. Тест сквозного выхода через домашний интернет
-Выполните на VPS:
+### 2. Проверка реального домашнего IP через SOCKS-туннель с VPS:
 ```bash
-curl -s4 -m 5 --socks5-hostname homeuser:HomeRouterPass2025@127.0.0.1:1080 https://api.ipify.org
+curl -s4 -m 5 --socks5-hostname homeuser:ВАШ_SOCKS_ПАРОЛЬ@127.0.0.1:1080 https://api.ipify.org
 ```
-*Команда должна мгновенно вернуть IP-адрес вашего домашнего провайдера.*
 
 ---
 
-## 🛡 Watchdog (Автоподъем на роутере)
-Чтобы роутер автоматически восстанавливал связь при перезагрузках или смене динамического IP, добавьте в OpenWrt (**Система → Расписание / Scheduled Tasks**):
+## 🛡 Watchdog (Автоперезапуск на роутере)
+Чтобы роутер сам поднимал связь при падении кабеля провайдера или смене динамического IP, добавьте в OpenWrt (**Система → Расписание / Scheduled Tasks**):
 ```sh
 */5 * * * * if ! pgrep -x frpc > /dev/null; then /etc/init.d/frpc restart; fi
 ```
@@ -188,4 +158,6 @@ curl -s4 -m 5 --socks5-hostname homeuser:HomeRouterPass2025@127.0.0.1:1080 https
 
 ---
 
-4. Нажмите зеленую кнопку **«Commit changes...»** в правом верхнем углу. Теперь в репозитории есть готовые конфигурации для всей цепочки от смартфона до домашней сети!
+4. Нажмите зеленую кнопку **«Commit changes...»** вверху справа. 
+
+Теперь репозиторий полностью обезличен, выглядит профессионально, а ключи генерируются на лету при каждом развертывании.
