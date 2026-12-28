@@ -1,45 +1,49 @@
 #!/bin/sh
 set -e
 
-# === ПОСТОЯННЫЕ КЛЮЧИ ТУННЕЛЕЙ ===
-FRP_PORT=7000
-FRP_TOKEN="QyjwCSHSax8lgss1Otgd"
-STCP_VLESS_KEY="JPXex8MMvA2dSbeigQoqcIWt"
-STCP_SOCKS_KEY="3wlORO7rWC8xI6CTvJpVbfrw"
-VLESS_UUID="b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d"
-SOCKS_USER="homeuser"
-SOCKS_PASS="HomeRouterPass2025"
-
-# Проверка IP адреса (из аргумента или через запрос пользователю)
 VPS_IP="$1"
+MASTER_KEY="$2"
 
 if [ -z "$VPS_IP" ]; then
-    printf "==================================================\n"
-    printf " Введите IP-адрес вашего VPS сервера: "
+    printf "Введите IP вашего VPS сервера: "
     read -r VPS_IP </dev/tty
-    printf "==================================================\n"
 fi
 
-if [ -z "$VPS_IP" ]; then
-    echo "ОШИБКА: IP-адрес не может быть пустым!"
+if [ -z "$MASTER_KEY" ]; then
+    printf "Введите ваш секретный мастер-пароль: "
+    read -r MASTER_KEY </dev/tty
+fi
+
+if [ -z "$VPS_IP" ] || [ -z "$MASTER_KEY" ]; then
+    echo "ОШИБКА: IP и мастер-пароль обязательны!"
     exit 1
 fi
 
-echo ">>> Настраиваем подключение к VPS: ${VPS_IP}..."
+# Генерация идентичных ключей из мастер-пароля
+FRP_PORT=7000
+FRP_TOKEN=$(printf "%s_frp" "$MASTER_KEY" | sha256sum | cut -c1-20)
+STCP_VLESS_KEY=$(printf "%s_vless" "$MASTER_KEY" | sha256sum | cut -c1-24)
+STCP_SOCKS_KEY=$(printf "%s_socks" "$MASTER_KEY" | sha256sum | cut -c1-24)
+SOCKS_PASS=$(printf "%s_spass" "$MASTER_KEY" | sha256sum | cut -c1-16)
+SOCKS_USER="homeuser"
+VLESS_UUID=$(printf "%s_uuid" "$MASTER_KEY" | sha256sum | awk '{print substr($1,1,8)"-"substr($1,9,4)"-"substr($1,13,4)"-"substr($1,17,4)"-"substr($1,21,12)}')
 
+echo ">>> Остановка старых процессов..."
 /etc/init.d/frpc stop 2>/dev/null || true
 killall -9 frpc 2>/dev/null || true
 
-echo ">>> [1/4] Установка пакетов (apk/opkg)..."
-if command -v apk >/dev/null 2>&1; then
-  apk update
-  apk add frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
-else
-  opkg update
-  opkg install frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
+echo ">>> [1/4] Проверка установленных пакетов..."
+if ! command -v frpc >/dev/null 2>&1; then
+  if command -v apk >/dev/null 2>&1; then
+    apk update
+    apk add frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
+  else
+    opkg update
+    opkg install frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
+  fi
 fi
 
-echo ">>> [2/4] Создание конфигурации FRP..."
+echo ">>> [2/4] Запись конфигурации FRP (STCP туннели)..."
 cat << EOC > /etc/config/frpc
 config init 'init'
 	option stdout '1'
@@ -110,7 +114,7 @@ echo ">>> [4/4] Запуск служб..."
 
 echo ""
 echo "================================================================="
-echo " ГОТОВО! РОУТЕР ПОДКЛЮЧЕН К СЕРВЕРУ ${VPS_IP}"
+echo " ГОТОВО! РОУТЕР УСПЕШНО НАСТРОЕН И ПОДКЛЮЧЕН К ${VPS_IP}"
 echo "================================================================="
 sleep 2
 logread -e frp | tail -n 10
