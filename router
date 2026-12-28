@@ -1,9 +1,36 @@
 #!/bin/sh
 set -e
 
+# === ПОСТОЯННЫЕ КЛЮЧИ ТУННЕЛЕЙ ===
+FRP_PORT=7000
+FRP_TOKEN="QyjwCSHSax8lgss1Otgd"
+STCP_VLESS_KEY="JPXex8MMvA2dSbeigQoqcIWt"
+STCP_SOCKS_KEY="3wlORO7rWC8xI6CTvJpVbfrw"
+VLESS_UUID="b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d"
+SOCKS_USER="homeuser"
+SOCKS_PASS="HomeRouterPass2025"
+
+# Проверка IP адреса (из аргумента или через запрос пользователю)
+VPS_IP="$1"
+
+if [ -z "$VPS_IP" ]; then
+    printf "==================================================\n"
+    printf " Введите IP-адрес вашего VPS сервера: "
+    read -r VPS_IP </dev/tty
+    printf "==================================================\n"
+fi
+
+if [ -z "$VPS_IP" ]; then
+    echo "ОШИБКА: IP-адрес не может быть пустым!"
+    exit 1
+fi
+
+echo ">>> Настраиваем подключение к VPS: ${VPS_IP}..."
+
 /etc/init.d/frpc stop 2>/dev/null || true
 killall -9 frpc 2>/dev/null || true
 
+echo ">>> [1/4] Установка пакетов (apk/opkg)..."
 if command -v apk >/dev/null 2>&1; then
   apk update
   apk add frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
@@ -12,16 +39,17 @@ else
   opkg install frpc luci-app-frpc luci-i18n-frpc-ru ca-certificates
 fi
 
-cat << 'EOC' > /etc/config/frpc
+echo ">>> [2/4] Создание конфигурации FRP..."
+cat << EOC > /etc/config/frpc
 config init 'init'
 	option stdout '1'
 	option stderr '1'
 	option respawn '1'
 
 config conf 'common'
-	option server_addr '185.107.75.141'
-	option server_port '7000'
-	option token 'QyjwCSHSax8lgss1Otgd'
+	option server_addr '${VPS_IP}'
+	option server_port '${FRP_PORT}'
+	option token '${FRP_TOKEN}'
 	option tls_enable '0'
 
 config conf 'vless_stcp_tunnel'
@@ -30,7 +58,7 @@ config conf 'vless_stcp_tunnel'
 	option local_ip '127.0.0.1'
 	option local_port '1085'
 	option role 'server'
-	option sk 'JPXex8MMvA2dSbeigQoqcIWt'
+	option sk '${STCP_VLESS_KEY}'
 
 config conf 'passwall2_socks'
 	option name 'passwall2-socks'
@@ -38,11 +66,12 @@ config conf 'passwall2_socks'
 	option local_ip '127.0.0.1'
 	option local_port '1080'
 	option role 'server'
-	option sk '3wlORO7rWC8xI6CTvJpVbfrw'
+	option sk '${STCP_SOCKS_KEY}'
 EOC
 
 uci commit frpc
 
+echo ">>> [3/4] Настройка PassWall2 Server-Side..."
 if [ -f /etc/config/passwall2_server ]; then
 	uci set passwall2_server.@global[0].enable='1'
 	uci -q delete passwall2_server.frp_vless_stcp || true
@@ -54,7 +83,7 @@ if [ -f /etc/config/passwall2_server ]; then
 	uci set passwall2_server.frp_vless_stcp.type='Xray'
 	uci set passwall2_server.frp_vless_stcp.protocol='vless'
 	uci set passwall2_server.frp_vless_stcp.port='1085'
-	uci set passwall2_server.frp_vless_stcp.uuid='b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d'
+	uci set passwall2_server.frp_vless_stcp.uuid="${VLESS_UUID}"
 	uci set passwall2_server.frp_vless_stcp.transport='tcp'
 	uci set passwall2_server.frp_vless_stcp.tls='0'
 
@@ -65,8 +94,8 @@ if [ -f /etc/config/passwall2_server ]; then
 	uci set passwall2_server.frp_socks_stcp.protocol='socks'
 	uci set passwall2_server.frp_socks_stcp.port='1080'
 	uci set passwall2_server.frp_socks_stcp.auth='1'
-	uci set passwall2_server.frp_socks_stcp.username='homeuser'
-	uci set passwall2_server.frp_socks_stcp.password='HomeRouterPass2025'
+	uci set passwall2_server.frp_socks_stcp.username="${SOCKS_USER}"
+	uci set passwall2_server.frp_socks_stcp.password="${SOCKS_PASS}"
 	uci set passwall2_server.frp_socks_stcp.tls='0'
 
 	uci commit passwall2_server
@@ -74,7 +103,14 @@ if [ -f /etc/config/passwall2_server ]; then
 	/etc/init.d/passwall2_server restart
 fi
 
+echo ">>> [4/4] Запуск служб..."
 [ -f /etc/init.d/rpcd ] && /etc/init.d/rpcd restart 2>/dev/null || true
 /etc/init.d/frpc enable
 /etc/init.d/frpc restart
-echo "=== ROUTER FRP SETUP COMPLETED! ==="
+
+echo ""
+echo "================================================================="
+echo " ГОТОВО! РОУТЕР ПОДКЛЮЧЕН К СЕРВЕРУ ${VPS_IP}"
+echo "================================================================="
+sleep 2
+logread -e frp | tail -n 10
