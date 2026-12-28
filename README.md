@@ -118,8 +118,12 @@ curl -s4 -m 5 --socks5-hostname homeuser:ВАШ_SOCKS_ПАРОЛЬ@127.0.0.1:108
 ---
 
 ## 🛡 Watchdog (Автоперезапуск при сбоях сети)
-Чтобы роутер автоматически восстанавливал связь при перезагрузках или смене динамического IP, добавьте в OpenWrt (**Система → Расписание / Scheduled Tasks**):
+
+Чтобы роутер автоматически проверял туннели каждые 5 минут и сам восстанавливал связь при смене динамического IP или перезагрузке, **выполните эту команду в терминале роутера**:
+
 ```sh
-*/5 * * * * if ! pgrep -x frpc > /dev/null; then /etc/init.d/frpc_vps1 restart; /etc/init.d/frpc_vps2 restart 2>/dev/null; fi
+(crontab -l 2>/dev/null | grep -v 'frpc'; echo "*/5 * * * * if ! pgrep -x frpc > /dev/null; then /etc/init.d/frpc restart 2>/dev/null; /etc/init.d/frpc_vps1 restart 2>/dev/null; /etc/init.d/frpc_vps2 restart 2>/dev/null; fi") | crontab - && /etc/init.d/cron enable && /etc/init.d/cron restart
 ```
+
+*(Команда автоматически пропишет сторожевой таймер в системный `cron` и перезапустит службу).*
 ```
