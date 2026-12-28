@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -e
+
+systemctl stop frpc-visitor frps 2>/dev/null || true
+killall -9 frps frpc 2>/dev/null || true
+
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  FRP_ARCH="amd64" ;;
+  aarch64) FRP_ARCH="arm64" ;;
+  *) echo "Unexpected ARCH: $ARCH"; exit 1 ;;
+esac
+
+FRP_VER=$(curl -s https://api.github.com/repos/fatedier/frp/releases/latest | grep -Po '"tag_name": "v\K[^"]*')
+wget -q "https://github.com/fatedier/frp/releases/download/v${FRP_VER}/frp_${FRP_VER}_linux_${FRP_ARCH}.tar.gz" -O /tmp/frp.tar.gz
+
+tar -xzf /tmp/frp.tar.gz -C /tmp/
+cp -f /tmp/frp_${FRP_VER}_linux_${FRP_ARCH}/frps /usr/local/bin/
+cp -f /tmp/frp_${FRP_VER}_linux_${FRP_ARCH}/frpc /usr/local/bin/
+chmod +x /usr/local/bin/frps /usr/local/bin/frpc
+mkdir -p /etc/frp
+rm -rf /tmp/frp*
+
+cat << 'EOT' > /etc/frp/frps.toml
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+auth.method = "token"
+auth.token = "QyjwCSHSax8lgss1Otgd"
+EOT
+
+cat << 'EOT' > /etc/frp/frpc-visitor.toml
+serverAddr = "127.0.0.1"
+serverPort = 7000
+auth.method = "token"
+auth.token = "QyjwCSHSax8lgss1Otgd"
+
+[[visitors]]
+name = "vless-stcp-visitor"
+type = "stcp"
+serverName = "vless-stcp-tunnel"
+secretKey = "JPXex8MMvA2dSbeigQoqcIWt"
+bindAddr = "127.0.0.1"
+bindPort = 1085
+
+[[visitors]]
+name = "socks-stcp-visitor"
+type = "stcp"
+serverName = "passwall2-socks"
+secretKey = "3wlORO7rWC8xI6CTvJpVbfrw"
+bindAddr = "127.0.0.1"
+bindPort = 1080
+EOT
+
+cat << 'EOT' > /etc/systemd/system/frps.service
+[Unit]
+Description=FRP Server Relay
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/frps -c /etc/frp/frps.toml
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
+EOT
+
+cat << 'EOT' > /etc/systemd/system/frpc-visitor.service
+[Unit]
+Description=FRP STCP Visitor Client
+After=frps.service
+Wants=frps.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/frpc -c /etc/frp/frpc-visitor.toml
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
+EOT
+
+command -v ufw >/dev/null 2>&1 && ufw allow 7000/tcp >/dev/null 2>&1 || true
+systemctl daemon-reload
+systemctl enable --now frps
+systemctl restart frps
+sleep 1
+systemctl enable --now frpc-visitor
+systemctl restart frpc-visitor
+echo "=== VPS FRP SETUP COMPLETED! ==="
