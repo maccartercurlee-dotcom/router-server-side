@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
 set -e
 
+# === ПОСТОЯННЫЕ КЛЮЧИ ТУННЕЛЕЙ ===
+FRP_BIND_PORT=7000
+FRP_TOKEN="QyjwCSHSax8lgss1Otgd"
+STCP_VLESS_KEY="JPXex8MMvA2dSbeigQoqcIWt"
+STCP_SOCKS_KEY="3wlORO7rWC8xI6CTvJpVbfrw"
+VLESS_UUID="b8f1d7a3-4c2e-4b6a-9f8d-1e2c3a4b5c6d"
+SOCKS_USER="homeuser"
+SOCKS_PASS="HomeRouterPass2025"
+
+echo ">>> [1/5] Остановка старых процессов..."
 systemctl stop frpc-visitor frps 2>/dev/null || true
 killall -9 frps frpc 2>/dev/null || true
 
+echo ">>> [2/5] Определение архитектуры и скачивание последней версии FRP..."
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64)  FRP_ARCH="amd64" ;;
   aarch64) FRP_ARCH="arm64" ;;
-  *) echo "Unexpected ARCH: $ARCH"; exit 1 ;;
+  *) echo "Неподдерживаемая архитектура: $ARCH"; exit 1 ;;
 esac
 
 FRP_VER=$(curl -s https://api.github.com/repos/fatedier/frp/releases/latest | grep -Po '"tag_name": "v\K[^"]*')
@@ -21,24 +32,25 @@ chmod +x /usr/local/bin/frps /usr/local/bin/frpc
 mkdir -p /etc/frp
 rm -rf /tmp/frp*
 
-cat << 'EOT' > /etc/frp/frps.toml
-bindPort = 7000
+echo ">>> [3/5] Создание конфигураций FRP..."
+cat << EOT > /etc/frp/frps.toml
+bindPort = ${FRP_BIND_PORT}
 proxyBindAddr = "127.0.0.1"
 auth.method = "token"
-auth.token = "QyjwCSHSax8lgss1Otgd"
+auth.token = "${FRP_TOKEN}"
 EOT
 
-cat << 'EOT' > /etc/frp/frpc-visitor.toml
+cat << EOT > /etc/frp/frpc-visitor.toml
 serverAddr = "127.0.0.1"
-serverPort = 7000
+serverPort = ${FRP_BIND_PORT}
 auth.method = "token"
-auth.token = "QyjwCSHSax8lgss1Otgd"
+auth.token = "${FRP_TOKEN}"
 
 [[visitors]]
 name = "vless-stcp-visitor"
 type = "stcp"
 serverName = "vless-stcp-tunnel"
-secretKey = "JPXex8MMvA2dSbeigQoqcIWt"
+secretKey = "${STCP_VLESS_KEY}"
 bindAddr = "127.0.0.1"
 bindPort = 1085
 
@@ -46,12 +58,13 @@ bindPort = 1085
 name = "socks-stcp-visitor"
 type = "stcp"
 serverName = "passwall2-socks"
-secretKey = "3wlORO7rWC8xI6CTvJpVbfrw"
+secretKey = "${STCP_SOCKS_KEY}"
 bindAddr = "127.0.0.1"
 bindPort = 1080
 EOT
 
-cat << 'EOT' > /etc/systemd/system/frps.service
+echo ">>> [4/5] Настройка служб автозапуска..."
+cat << EOT > /etc/systemd/system/frps.service
 [Unit]
 Description=FRP Server Relay
 After=network.target
@@ -66,7 +79,7 @@ RestartSec=3s
 WantedBy=multi-user.target
 EOT
 
-cat << 'EOT' > /etc/systemd/system/frpc-visitor.service
+cat << EOT > /etc/systemd/system/frpc-visitor.service
 [Unit]
 Description=FRP STCP Visitor Client
 After=frps.service
@@ -82,11 +95,24 @@ RestartSec=3s
 WantedBy=multi-user.target
 EOT
 
-command -v ufw >/dev/null 2>&1 && ufw allow 7000/tcp >/dev/null 2>&1 || true
+echo ">>> [5/5] Запуск служб..."
+command -v ufw >/dev/null 2>&1 && ufw allow ${FRP_BIND_PORT}/tcp >/dev/null 2>&1 || true
 systemctl daemon-reload
 systemctl enable --now frps
 systemctl restart frps
 sleep 1
 systemctl enable --now frpc-visitor
 systemctl restart frpc-visitor
-echo "=== VPS FRP SETUP COMPLETED! ==="
+
+# Автоопределение внешнего IP этого VPS
+VPS_IP=$(curl -s4 --max-time 3 ifconfig.me || curl -s4 --max-time 3 api.ipify.org || hostname -I | awk '{print $1}')
+
+echo ""
+echo "================================================================="
+echo " НАСТРОЙКА VPS ЗАВЕРШЕНА УСПЕШНО!"
+echo "================================================================="
+echo "Внешний IP этого сервера: ${VPS_IP}"
+echo ""
+echo "Теперь выполните на домашнем роутере команду:"
+echo "wget -qO- https://raw.githubusercontent.com/maccartercurlee-dotcom/router-server-side/main/router | sh -s ${VPS_IP}"
+echo "================================================================="
