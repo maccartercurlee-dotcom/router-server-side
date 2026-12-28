@@ -75,37 +75,66 @@ EOC
 
 uci commit frpc
 
-echo ">>> [3/4] Настройка PassWall2 Server-Side..."
-if [ -f /etc/config/passwall2_server ]; then
-	uci set passwall2_server.@global[0].enable='1'
-	uci -q delete passwall2_server.frp_vless_stcp || true
-	uci -q delete passwall2_server.frp_socks_stcp || true
+echo ">>> [3/4] Автоматическая настройка PassWall2 Server-Side (Серверы + Клиенты)..."
+mkdir -p /etc/config
+cat << EOPW > /etc/config/passwall2_server
+config global 'global'
+	option enable '1'
 
-	uci set passwall2_server.frp_vless_stcp='user'
-	uci set passwall2_server.frp_vless_stcp.enabled='1'
-	uci set passwall2_server.frp_vless_stcp.remarks='FRP-VLESS-STCP'
-	uci set passwall2_server.frp_vless_stcp.type='Xray'
-	uci set passwall2_server.frp_vless_stcp.protocol='vless'
-	uci set passwall2_server.frp_vless_stcp.port='1085'
-	uci set passwall2_server.frp_vless_stcp.uuid="${VLESS_UUID}"
-	uci set passwall2_server.frp_vless_stcp.transport='tcp'
-	uci set passwall2_server.frp_vless_stcp.tls='0'
+config server 'frp_vless_srv'
+	option enable '1'
+	option log '1'
+	option remarks 'FRP-VLESS-STCP'
+	option type 'Xray'
+	option protocol 'vless'
+	option port '1085'
+	option decryption 'none'
+	option tls '0'
+	option transport 'raw'
+	option tcp_guise 'none'
+	option loglevel 'warning'
+	list users 'frp_vless_stcp'
 
-	uci set passwall2_server.frp_socks_stcp='user'
-	uci set passwall2_server.frp_socks_stcp.enabled='1'
-	uci set passwall2_server.frp_socks_stcp.remarks='FRP-SOCKS-STCP'
-	uci set passwall2_server.frp_socks_stcp.type='Xray'
-	uci set passwall2_server.frp_socks_stcp.protocol='socks'
-	uci set passwall2_server.frp_socks_stcp.port='1080'
-	uci set passwall2_server.frp_socks_stcp.auth='1'
-	uci set passwall2_server.frp_socks_stcp.username="${SOCKS_USER}"
-	uci set passwall2_server.frp_socks_stcp.password="${SOCKS_PASS}"
-	uci set passwall2_server.frp_socks_stcp.tls='0'
+config user 'frp_vless_stcp'
+	option enabled '1'
+	option remarks 'FRP-VLESS-STCP'
+	option type 'Xray'
+	option protocol 'vless'
+	option port '1085'
+	option uuid '${VLESS_UUID}'
+	option transport 'tcp'
+	option tls '0'
 
-	uci commit passwall2_server
+config server 'frp_socks_srv'
+	option enable '1'
+	option log '1'
+	option remarks 'FRP-SOCKS'
+	option type 'Xray'
+	option protocol 'socks'
+	option port '1080'
+	option udp_forward '1'
+	option tls '0'
+	option transport 'raw'
+	option tcp_guise 'none'
+	option loglevel 'warning'
+	list users 'frp_socks_stcp'
+
+config user 'frp_socks_stcp'
+	option enabled '1'
+	option remarks 'FRP-SOCKS-STCP'
+	option type 'Xray'
+	option protocol 'socks'
+	option port '1080'
+	option auth '1'
+	option username '${SOCKS_USER}'
+	option password '${SOCKS_PASS}'
+	option tls '0'
+EOPW
+
+[ -f /etc/init.d/passwall2_server ] && {
 	/etc/init.d/passwall2_server enable
 	/etc/init.d/passwall2_server restart
-fi
+}
 
 echo ">>> [4/4] Запуск служб..."
 [ -f /etc/init.d/rpcd ] && /etc/init.d/rpcd restart 2>/dev/null || true
@@ -114,7 +143,7 @@ echo ">>> [4/4] Запуск служб..."
 
 echo ""
 echo "================================================================="
-echo " ГОТОВО! РОУТЕР УСПЕШНО НАСТРОЕН И ПОДКЛЮЧЕН К ${VPS_IP}"
+echo " ГОТОВО! РОУТЕР ПОЛНОСТЬЮ НАСТРОЕН (PassWall2 + FRP) К ${VPS_IP}"
 echo "================================================================="
 sleep 2
 logread -e frp | tail -n 10
